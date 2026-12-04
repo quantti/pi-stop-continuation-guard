@@ -37,8 +37,9 @@ its permissions to your user. Use an endpoint authorized to receive your task da
 There is no default endpoint. `timeoutMs` is optional and accepts 1 to 20,000 ms.
 Restart Pi or run `/reload` after changing the configuration or key.
 
-The guard is on by default in configured interactive TUI sessions. It does not operate in RPC, print or JSON sessions, including ordinary
-noninteractive subagents. It cannot reconstruct trustworthy human provenance from
+The guard starts in report mode in interactive TUI sessions. It can call the configured judge,
+but it does not continue the agent until you run `/stop-guard on`. It does not operate in RPC,
+print or JSON sessions, including ordinary noninteractive subagents. It cannot reconstruct trustworthy human provenance from
 an existing session's old history after loading or reloading.
 
 ## Control
@@ -51,7 +52,8 @@ an existing session's old history after loading or reloading.
 Typing or pressing Escape while the judge is running cancels its decision without
 consuming the key. Approval waits, cancellation, stale results and ambiguous scope
 do not trigger automatic continuation. A new genuine user input resets the two-turn
-allowance; synthetic extension messages do not.
+allowance; synthetic extension messages do not. A second continuation requires a successful tool
+result after the first. A text-only restatement or failed tool call does not qualify.
 
 ## Limits
 
@@ -61,6 +63,7 @@ flags. If the full packet exceeds 16,000 characters, the guard does not call the
 It does not send raw tool output. Missing or clipped authorization and image-based
 instructions cannot authorize a continuation.
 
+Blank replies and replies of 1,500 or more UTF-16 code units are not sent to the judge.
 Each eligible stop makes one request. The default deadline is two seconds. The guard
 does not follow redirects, retry, or call another model if the endpoint fails.
 Missing configuration, an invalid response, or a timeout leaves the agent stopped.

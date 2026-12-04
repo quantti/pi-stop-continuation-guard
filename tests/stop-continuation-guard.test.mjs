@@ -29,7 +29,7 @@ function responseFor(packet, { decision = "continue", authorizingInputIds = [pac
   } });
 }
 
-function host() {
+function host({ enable = true } = {}) {
   const handlers = new Map();
   const commands = new Map();
   const bus = new EventEmitter();
@@ -79,6 +79,8 @@ function host() {
     leaf = id;
   }
   emit("session_start");
+  if (enable) commands.get("stop-guard").handler("on", ctx);
+  notices.length = 0;
   return { ctx, calls, notices, branch, bus, abort, emit, input, finish,
     judge: event => emit("agent_before_settle", event),
     command: value => commands.get("stop-guard")?.handler(value, ctx),
@@ -110,6 +112,32 @@ test("authorized unfinished work gets one visible native-boundary continuation",
   assert.deepEqual(Object.keys(h.calls[0].body.questions), ["outcome"]);
   assert.deepEqual(Object.keys(h.calls[0].body.questions.outcome.criteria), ["complete", "needs_user", "uncertain", "input-1"]);
   assert.equal(h.calls[0].packet.operatorInputs[0].text, "Document ownership and synchronize both versions. Do not push.");
+});
+
+test("starts in report mode, even when the judge recommends continuing", async () => {
+  const h = host({ enable: false });
+  h.input("Synchronize both versions.");
+  assert.equal(await h.judge(h.finish()), undefined);
+  assert.equal(h.calls.length, 1);
+  assert.match(h.notices.at(-1), /would continue/);
+});
+
+test("a detailed answer to the migration question is left alone", async () => {
+  const h = host();
+  h.input("Miksi migraation puute estää kaikki muut päivitykset tuotantoon?");
+  const answer = "Migraation puute ei estä kaikkia päivityksiä. Se estää uuden version turvallisen käyttöönoton migroimattomalla alueella. ".repeat(13);
+  assert.ok(answer.length >= 1500 && answer.length < 4000);
+  assert.equal(await h.judge(h.finish(answer)), undefined);
+  assert.equal(h.calls.length, 0);
+});
+
+test("a text-only restatement cannot trigger a second continuation", async () => {
+  const h = host();
+  h.input("Miksi uusi julkaisu edellyttää migraatiota?");
+  h.emit("tool_result", { toolName: "read", isError: false });
+  assert.equal((await h.judge(h.finish("Uusi julkaisu laskee tiivisteet uudella tavalla."))).continue, true);
+  assert.equal(await h.judge(h.finish("Tiivistelaskenta muuttuu uudessa julkaisussa.")), undefined);
+  assert.equal(h.calls.length, 1, "old tool results do not count as progress from the continuation");
 });
 
 test("missing or unsafe configuration makes no request", async () => {
@@ -250,6 +278,7 @@ test("two-correction cap is not reset by synthetic messages; off/report/status d
   const h = host();
   h.input("Synchronize both versions.");
   assert.equal((await h.judge(h.finish())).continue, true);
+  h.emit("tool_result", { toolName: "read", isError: false });
   assert.equal((await h.judge(h.finish())).continue, true);
   h.input("Continue", "extension");
   assert.equal(await h.judge(h.finish()), undefined);
@@ -398,9 +427,10 @@ test("installed Pi actually resumes one provider request from the returned bound
     await session.bindExtensions({ mode: "tui", uiContext: { setStatus() {}, notify() {},
       onTerminalInput: handler => { terminalInput = handler; return () => { if (terminalInput === handler) terminalInput = undefined; }; } },
       onError: error => errors.push(error) });
+    await session.prompt("/stop-guard on");
     await session.prompt("Document ownership and synchronize both versions. Do not push.");
     assert.equal(main.state.callCount, 2, "real session, not just mock handlers, requests the next provider turn");
-    assert.equal(judgments, 2);
+    assert.equal(judgments, 1, "the text-only continuation does not call the judge again");
     assert.equal(session.getLastAssistantText(), "Synchronized.");
     const drafts = session.sessionManager.getBranch().filter(entry => entry.type === "custom_message" && entry.customType === "stop-guard");
     assert.equal(drafts.length, 1);
