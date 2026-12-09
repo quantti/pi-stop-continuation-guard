@@ -3,7 +3,7 @@
 A Pi extension that checks whether the agent is stopping before finishing work you
 already requested. A System One decision model compares observed human instructions
 with the final answer. Clearly authorized unfinished work gets a visible continuation
-message, with at most two automatic continuations per genuine user input.
+message, with at most one automatic continuation per genuine user input.
 
 It does not approve permission prompts, turn planning requests into implementation,
 or execute the judge's free-form suggestions.
@@ -11,8 +11,10 @@ or execute the judge's free-form suggestions.
 ## Install
 
 Requires Pi 1.3.0, Node.js 22.18 or newer, and a System One endpoint that supports
-`choice` questions and Bearer authentication. The guard asks one question: the answer
-is either a stop reason or the ID of the observed user input that authorizes a continuation.
+multiple `choice` questions in one request and Bearer authentication. To continue, the judge
+must select both an observed user input and a passage in the final answer that explicitly
+reports requested work that is unfinished and can proceed now. If the answer reports
+completion and only mentions outside requirements, there is no basis to continue.
 Git access must be configured if the repository is private. GitHub visibility is independent
 of the package's `private` flag, which prevents accidental npm publication.
 
@@ -51,26 +53,27 @@ an existing session's old history after loading or reloading.
 
 Typing or pressing Escape while the judge is running cancels its decision without
 consuming the key. Approval waits, cancellation, stale results and ambiguous scope
-do not trigger automatic continuation. A new genuine user input resets the two-turn
-allowance; synthetic extension messages do not. A second continuation requires a successful tool
-result after the first. A text-only restatement or failed tool call does not qualify.
+do not trigger automatic continuation. After one automatic continuation, the guard does not
+judge again until the next genuine user input. Tool results, synthetic messages and mode changes
+do not reset the allowance.
 
 ## Limits
 
 The guard observes up to 16 human inputs, with a limit of 2,000 characters each. It
-also includes short transcript excerpts, the final answer, tool names, and tool error
-flags. If the full packet exceeds 16,000 characters, the guard does not call the judge.
+also includes short transcript excerpts, passages from the final answer, tool names, and tool
+error flags. It excludes its own previous continuation notices. If the full packet exceeds 16,000 characters, the guard does not call the judge.
 It does not send raw tool output. Missing or clipped authorization and image-based
 instructions cannot authorize a continuation.
 
-Blank replies and replies of 1,500 or more UTF-16 code units are not sent to the judge.
-Each eligible stop makes one request. The default deadline is two seconds. The guard
+The guard skips blank replies, replies of 1,500 or more UTF-16 code units, and replies
+it splits into more than eight sentence passages. Each eligible stop makes one request. The default deadline is two seconds. The guard
 does not follow redirects, retry, or call another model if the endpoint fails.
 Missing configuration, an invalid response, or a timeout leaves the agent stopped.
 
 The guard does not continue while tracked background work is active. Tracking covers
-observed pi-subagents jobs and registered background-work providers, not arbitrary processes. The judge can misinterpret intent: this is a
-bounded nudge, not proof of completion or a permissions sandbox. Existing approval
+observed pi-subagents jobs and registered background-work providers, not arbitrary processes.
+The guard checks that the selected input and passage exist. The judge can still misinterpret
+them. This is a bounded nudge, not proof of completion or a permissions sandbox. Existing approval
 and security rules still apply. Use `off` to stop nudging, or remove the package:
 
 ```sh

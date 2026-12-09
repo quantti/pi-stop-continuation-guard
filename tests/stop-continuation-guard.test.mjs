@@ -23,9 +23,11 @@ after(async () => {
   await rm(configDir, { recursive: true, force: true });
 });
 
-function responseFor(packet, { decision = "continue", authorizingInputIds = [packet.operatorInputs[0]?.id] } = {}) {
+function responseFor(packet, { decision = "continue", authorizingInputIds = [packet.operatorInputs[0]?.id],
+  evidence = "passage-1" } = {}) {
   return Response.json({ answers: {
     outcome: { type: "choice", choice: decision === "continue" ? authorizingInputIds[0] ?? "continue" : decision },
+    ...(evidence === null ? {} : { evidence: { type: "choice", choice: evidence } }),
   } });
 }
 
@@ -109,7 +111,11 @@ test("authorized unfinished work gets one visible native-boundary continuation",
   assert.equal(h.calls[0].options.redirect, "error");
   assert.equal(h.calls[0].options.headers.Authorization, "Bearer fixture-secret");
   assert.ok(!h.calls[0].options.body.includes("fixture-secret"));
-  assert.deepEqual(Object.keys(h.calls[0].body.questions), ["outcome"]);
+  assert.deepEqual(Object.keys(h.calls[0].body.questions), ["outcome", "evidence"]);
+  assert.deepEqual(Object.keys(h.calls[0].body.questions.evidence.criteria), ["none", "passage-1"]);
+  assert.deepEqual(h.calls[0].packet.final.passages, {
+    "passage-1": "Ownership rule added; versions are not synchronized.",
+  });
   assert.deepEqual(Object.keys(h.calls[0].body.questions.outcome.criteria), ["complete", "needs_user", "uncertain", "input-1"]);
   assert.equal(h.calls[0].packet.operatorInputs[0].text, "Document ownership and synchronize both versions. Do not push.");
 });
@@ -131,13 +137,15 @@ test("a detailed answer to the migration question is left alone", async () => {
   assert.equal(h.calls.length, 0);
 });
 
-test("a text-only restatement cannot trigger a second continuation", async () => {
-  const h = host();
-  h.input("Miksi uusi julkaisu edellyttää migraatiota?");
-  h.emit("tool_result", { toolName: "read", isError: false });
-  assert.equal((await h.judge(h.finish("Uusi julkaisu laskee tiivisteet uudella tavalla."))).continue, true);
-  assert.equal(await h.judge(h.finish("Tiivistelaskenta muuttuu uudessa julkaisussa.")), undefined);
-  assert.equal(h.calls.length, 1, "old tool results do not count as progress from the continuation");
+test("a continuation choice without supporting evidence cannot reopen completed PR replies", async () => {
+  for (const evidence of ["none", "passage-99", null]) {
+    const h = host();
+    h.input("Vastaa botille US- ja EU-PR:issä. Mainitse, että VNet-oikeudet vaativat omistajan hyväksynnän.");
+    h.emit("tool_result", { toolName: "comment_readback", isError: false });
+    h.setAnswer(packet => responseFor(packet, { evidence }));
+    assert.equal(await h.judge(h.finish("Molemmat kommentit on julkaistu ja tarkistettu. VNet-oikeudet odottavat omistajan hyväksyntää.")), undefined);
+    assert.equal(h.calls.length, 1);
+  }
 });
 
 test("missing or unsafe configuration makes no request", async () => {
@@ -274,22 +282,28 @@ test("a judge ignoring abort still times out once without a retry", async (t) =>
   assert.match(h.notices[0], /timed out/);
 });
 
-test("two-correction cap is not reset by synthetic messages; off/report/status do not trigger work", async () => {
+test("one automatic continuation per human input, even after tools, synthetic input or mode changes", async () => {
   const h = host();
   h.input("Synchronize both versions.");
-  assert.equal((await h.judge(h.finish())).continue, true);
+  const correction = await h.judge(h.finish());
+  assert.equal(correction.continue, true);
+  const notice = correction.entries.at(-1);
+  h.branch.push({ ...notice, id: "guard-notice", message: { role: "custom", content: notice.content } });
   h.emit("tool_result", { toolName: "read", isError: false });
-  assert.equal((await h.judge(h.finish())).continue, true);
+  assert.equal(await h.judge(h.finish()), undefined);
   h.input("Continue", "extension");
-  assert.equal(await h.judge(h.finish()), undefined);
-  assert.equal(h.calls.length, 2);
-  h.input("Continue the requested synchronization.");
   await h.command("report");
+  await h.command("on");
   assert.equal(await h.judge(h.finish()), undefined);
-  assert.equal(h.calls.length, 3);
+  assert.equal(h.calls.length, 1);
+  h.input("Continue the requested synchronization.");
+  assert.equal((await h.judge(h.finish())).continue, true);
+  assert.equal(h.calls.length, 2);
+  assert.ok(!h.calls[1].body.state.includes(notice.content), "a previous guard notice is not evidence for the next input");
+  h.input("Check both versions again.");
   await h.command("off");
   assert.equal(await h.judge(h.finish()), undefined);
-  assert.equal(h.calls.length, 3);
+  assert.equal(h.calls.length, 2);
   await h.command("status");
   assert.match(h.notices.at(-1), /off/);
 });
